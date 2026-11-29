@@ -118,8 +118,16 @@ async function api(request, env) {
     const groups=new Map();
     for(const p of rows.results) {
       const key=p.submission_id||("legacy-"+p.id);
-      if(!groups.has(key)) groups.set(key,{id:key,uploader_name:p.uploader_name,description:p.description,status:p.status,created_at:p.created_at,photos:[]});
+      if(!groups.has(key)) groups.set(key,{id:key,uploader_name:p.uploader_name,description:p.description,status:p.status,created_at:p.created_at,photos:[],documents:[]});
       groups.get(key).photos.push({id:p.id,original_name:p.original_name,url:`/api/violation-photos/${p.id}/file`});
+    }
+    const docRows=user.role==="admin"
+      ? await env.DB.prepare(`SELECT d.id,d.submission_id,d.uploaded_by,d.original_name,d.description,d.status,d.created_at,u.full_name uploader_name FROM violation_documents d JOIN users u ON u.id=d.uploaded_by ORDER BY d.created_at DESC,d.id DESC`).all()
+      : await env.DB.prepare(`SELECT d.id,d.submission_id,d.uploaded_by,d.original_name,d.description,d.status,d.created_at,u.full_name uploader_name FROM violation_documents d JOIN users u ON u.id=d.uploaded_by WHERE d.uploaded_by=? ORDER BY d.created_at DESC,d.id DESC`).bind(user.id).all();
+    for(const d of docRows.results) {
+      const key=d.submission_id||("legacy-doc-"+d.id);
+      if(!groups.has(key)) groups.set(key,{id:key,uploader_name:d.uploader_name,description:d.description,status:d.status,created_at:d.created_at,photos:[],documents:[]});
+      groups.get(key).documents.push({id:d.id,original_name:d.original_name,url:`/api/violation-documents/${d.id}/file`});
     }
     return json({submissions:[...groups.values()]});
   }
@@ -127,10 +135,14 @@ async function api(request, env) {
     if(user.role!=="responsible") return json({error:"Загружать фотографии могут только ответственные сотрудники"},403);
     const form=await request.formData();
     const files=form.getAll("photos").filter(f=>f instanceof File && f.size);
+    const documents=form.getAll("documents").filter(f=>f instanceof File && f.size);
     const description=String(form.get("description")||"").trim();
-    if(!files.length) return json({error:"Выберите хотя бы одну фотографию"},400);
+    if(!files.length&&!documents.length) return json({error:"Выберите фотографии или документы"},400);
     if(files.length>10) return json({error:"Можно загрузить не более 10 фотографий за один раз"},400);
+    if(documents.length>10) return json({error:"Можно загрузить не более 10 документов за один раз"},400);
     if(files.some(f=>!f.type.startsWith("image/") || f.size>12*1024*1024)) return json({error:"Каждая фотография должна быть изображением до 12 МБ"},400);
+    const allowedExtensions=/\.(pdf|doc|docx|xls|xlsx)$/i;
+    if(documents.some(f=>!allowedExtensions.test(f.name||"") || f.size>15*1024*1024)) return json({error:"Документы: PDF, Word или Excel, до 15 МБ каждый"},400);
     const submissionId=crypto.randomUUID(),created=[];
     try {
       for(const file of files) {
@@ -140,7 +152,15 @@ async function api(request, env) {
         await env.DB.prepare("INSERT INTO violation_photos(submission_id,uploaded_by,file_key,content_type,original_name,description) VALUES(?,?,?,?,?,?)")
           .bind(submissionId,user.id,key,file.type,file.name||"photo",description).run();
       }
-      return json({ok:true,uploaded:created.length,submissionId});
+      for(const file of documents) {
+        const contentType=file.type||"application/octet-stream";
+        const key=`violation-documents/${user.id}/${crypto.randomUUID()}`;
+        await env.FILES.put(key,file.stream(),{httpMetadata:{contentType}});
+        created.push(key);
+        await env.DB.prepare("INSERT INTO violation_documents(submission_id,uploaded_by,file_key,content_type,original_name,description) VALUES(?,?,?,?,?,?)")
+          .bind(submissionId,user.id,key,contentType,file.name||"document",description).run();
+      }
+      return json({ok:true,uploaded:files.length,documents:documents.length,submissionId});
     } catch(e) {
       for(const key of created) await env.FILES.delete(key).catch(()=>{});
       throw e;
@@ -157,21 +177,35 @@ async function api(request, env) {
     if(!object) return json({error:"Файл отсутствует в хранилище"},404);
     return new Response(object.body,{headers:{"content-type":photo.content_type||"application/octet-stream","cache-control":"private, no-store","content-disposition":"inline"}});
   }
+  const violationDocumentFileMatch=path.match(/^\/api\/violation-documents\/(\d+)\/file$/);
+  if(violationDocumentFileMatch && method==="GET") {
+    if(!["admin","responsible"].includes(user.role)) return json({error:"Недостаточно прав"},403);
+    const id=Number(violationDocumentFileMatch[1]);
+    const doc=await env.DB.prepare("SELECT file_key,content_type,original_name,uploaded_by FROM violation_documents WHERE id=?").bind(id).first();
+    if(!doc) return json({error:"Документ не найден"},404);
+    if(user.role==="responsible" && Number(doc.uploaded_by)!==Number(user.id)) return json({error:"Нет доступа к этому документу"},403);
+    const object=await env.FILES.get(doc.file_key);
+    if(!object) return json({error:"Файл отсутствует в хранилище"},404);
+    return new Response(object.body,{headers:{"content-type":doc.content_type||"application/octet-stream","cache-control":"private, no-store","content-disposition":`attachment; filename*=UTF-8''${encodeURIComponent(doc.original_name||"document")}`}});
+  }
   const violationReviewMatch=path.match(/^\/api\/violation-photos\/([a-zA-Z0-9-]+)$/);
   if(violationReviewMatch && method==="PATCH") {
     if(user.role!=="admin") return json({error:"Только администратор может проверять фотографии"},403);
     const submissionId=violationReviewMatch[1],body=await request.json();
     if(body.action==="approve") {
-      const result=await env.DB.prepare("UPDATE violation_photos SET status='Принято',reviewed_by=?,reviewed_at=CURRENT_TIMESTAMP WHERE submission_id=? AND status='На проверке'").bind(user.id,submissionId).run();
-      if(!result.meta.changes) return json({error:"Отправка не найдена или уже проверена"},404);
+      const photoResult=await env.DB.prepare("UPDATE violation_photos SET status='Принято',reviewed_by=?,reviewed_at=CURRENT_TIMESTAMP WHERE submission_id=? AND status='На проверке'").bind(user.id,submissionId).run();
+      const docResult=await env.DB.prepare("UPDATE violation_documents SET status='Принято',reviewed_by=?,reviewed_at=CURRENT_TIMESTAMP WHERE submission_id=? AND status='На проверке'").bind(user.id,submissionId).run();
+      if(!photoResult.meta.changes&&!docResult.meta.changes) return json({error:"Отправка не найдена или уже проверена"},404);
       return json({ok:true,status:"Принято"});
     }
     if(body.action==="reject") {
       const photos=await env.DB.prepare("SELECT file_key FROM violation_photos WHERE submission_id=?").bind(submissionId).all();
-      if(!photos.results.length) return json({error:"Отправка не найдена"},404);
-      for(const photo of photos.results) await env.FILES.delete(photo.file_key);
+      const documents=await env.DB.prepare("SELECT file_key FROM violation_documents WHERE submission_id=?").bind(submissionId).all();
+      if(!photos.results.length&&!documents.results.length) return json({error:"Отправка не найдена"},404);
+      for(const file of [...photos.results,...documents.results]) await env.FILES.delete(file.file_key);
       await env.DB.prepare("DELETE FROM violation_photos WHERE submission_id=?").bind(submissionId).run();
-      return json({ok:true,deleted:photos.results.length});
+      await env.DB.prepare("DELETE FROM violation_documents WHERE submission_id=?").bind(submissionId).run();
+      return json({ok:true,deleted:photos.results.length+documents.results.length});
     }
     return json({error:"Неизвестное действие"},400);
   }
