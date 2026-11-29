@@ -140,9 +140,11 @@ main{max-width:1500px;margin:22px auto;padding:0 18px}
 <p class="muted">Закрытый раздел. Ответственные сотрудники отправляют фотографии, администратор проверяет их.</p>
 <form id="violationPhotoForm" class="item hidden">
 <label>Фотографии нарушения (до 10 файлов, до 12 МБ каждый)</label>
-<input name="photos" type="file" accept="image/*" multiple required>
-<textarea name="description" placeholder="Описание нарушения (необязательно)"></textarea>
-<button>Отправить фотографии администратору</button>
+<input name="photos" type="file" accept="image/*" multiple>
+<label>Документы к этому же нарушению (PDF, Word, Excel; до 10 файлов, до 15 МБ каждый)</label>
+<input name="documents" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" multiple>
+<textarea name="description" placeholder="Описание нарушения, адрес или номер блока (необязательно)"></textarea>
+<button>Отправить фото и документы вместе</button>
 </form>
 <div id="violationPhotoList"><p class="muted">Загрузка…</p></div>
 </div>
@@ -388,19 +390,20 @@ async function loadViolationPhotos(){
    '<div class="row"><b>'+esc(s.uploader_name||'Ответственный сотрудник')+'</b><span class="status '+(s.status==='Принято'?'valid':'warning')+'">'+esc(s.status)+'</span></div>'+
    '<p class="muted">'+esc(s.created_at||'')+'</p>'+
    (s.description?'<p>'+esc(s.description)+'</p>':'')+
-   '<div class="home-lower">'+s.photos.map(p=>'<a href="'+p.url+'" target="_blank"><img src="'+p.url+'" alt="Фото нарушения" class="photo" style="max-width:100%;max-height:320px;object-fit:contain"><small>'+esc(p.original_name||'Фото')+'</small></a>').join('')+'</div>'+
-   (me.role==='admin'&&s.status==='На проверке'?'<div class="actions"><button onclick="reviewViolationPhoto(\''+s.id+'\',\'approve\')">Принять все фото</button><button class="danger" onclick="reviewViolationPhoto(\''+s.id+'\',\'reject\')">Отклонить и удалить все</button></div>':'')+
+   (s.photos.length?'<h4>Фотографии</h4><div class="home-lower">'+s.photos.map(p=>'<a href="'+p.url+'" target="_blank"><img src="'+p.url+'" alt="Фото нарушения" class="photo" style="max-width:100%;max-height:320px;object-fit:contain"><small>'+esc(p.original_name||'Фото')+'</small></a>').join('')+'</div>':'')+
+   (s.documents&&s.documents.length?'<h4>Документы</h4><div class="stack">'+s.documents.map(d=>'<p>📎 <a href="'+d.url+'" target="_blank">'+esc(d.original_name||'Документ')+'</a></p>').join('')+'</div>':'')+
+   (me.role==='admin'&&s.status==='На проверке'?'<div class="actions"><button onclick="reviewViolationPhoto(\''+s.id+'\',\'approve\')">Принять всю отправку</button><button class="danger" onclick="reviewViolationPhoto(\''+s.id+'\',\'reject\')">Отклонить и удалить всё</button></div>':'')+
    '</article>').join(''):'<p class="muted">Фотографий пока нет.</p>';
  }catch(e){box.innerHTML='<p class="error">'+esc(e.message)+'</p>'}
 }
 $('#violationPhotoForm').onsubmit=async e=>{
  e.preventDefault();
- const form=e.target,files=form.elements.photos.files;
- if(!files.length){alert('Выберите фотографии');return}
+ const form=e.target,files=form.elements.photos.files,documents=form.elements.documents.files;
+ if(!files.length&&!documents.length){alert('Выберите фотографии или документы');return}
  const button=form.querySelector('button');button.disabled=true;
  try{
   await api('/violation-photos',{method:'POST',body:new FormData(form)});
-  form.reset();alert('Фотографии отправлены администратору на проверку.');await loadViolationPhotos();
+  form.reset();alert('Фото и документы отправлены администратору одной общей отправкой.');await loadViolationPhotos();
  }catch(x){alert(x.message)}finally{button.disabled=false}
 };
 async function reviewViolationPhoto(id,action){
