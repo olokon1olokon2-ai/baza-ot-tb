@@ -166,6 +166,36 @@ async function api(request, env) {
       throw e;
     }
   }
+  const violationExtraDocsMatch=path.match(/^\/api\/violation-photos\/([a-zA-Z0-9-]+)\/documents$/);
+  if(violationExtraDocsMatch && method==="POST") {
+    if(user.role!=="responsible") return json({error:"Только ответственный сотрудник может добавить документ"},403);
+    const submissionId=violationExtraDocsMatch[1];
+    const existing=await env.DB.prepare("SELECT uploaded_by,status,reviewed_by FROM violation_photos WHERE submission_id=? UNION ALL SELECT uploaded_by,status,reviewed_by FROM violation_documents WHERE submission_id=? LIMIT 1").bind(submissionId,submissionId).first();
+    if(!existing) return json({error:"Отправка не найдена"},404);
+    if(Number(existing.uploaded_by)!==Number(user.id)) return json({error:"Можно добавлять документы только к своей отправке"},403);
+    if(existing.status!=="Принято") return json({error:"Добавить документ можно только после подтверждения администратором"},409);
+    const form=await request.formData();
+    const documents=form.getAll("documents").filter(f=>f instanceof File && f.size);
+    if(!documents.length) return json({error:"Выберите документ"},400);
+    if(documents.length>10) return json({error:"Можно добавить не более 10 документов за один раз"},400);
+    const allowedExtensions=/\.(pdf|doc|docx|xls|xlsx)$/i;
+    if(documents.some(f=>!allowedExtensions.test(f.name||"") || f.size>15*1024*1024)) return json({error:"Документы: PDF, Word или Excel, до 15 МБ каждый"},400);
+    const created=[];
+    try {
+      for(const file of documents) {
+        const contentType=file.type||"application/octet-stream";
+        const key="violation-documents/"+user.id+"/"+crypto.randomUUID();
+        await env.FILES.put(key,file.stream(),{httpMetadata:{contentType}});
+        created.push(key);
+        await env.DB.prepare("INSERT INTO violation_documents(submission_id,uploaded_by,file_key,content_type,original_name,description,status,reviewed_by,reviewed_at) VALUES(?,?,?,?,?,(SELECT description FROM violation_photos WHERE submission_id=? LIMIT 1),'Принято',?,CURRENT_TIMESTAMP)")
+          .bind(submissionId,user.id,key,contentType,file.name||"document",submissionId,existing.reviewed_by).run();
+      }
+      return json({ok:true,documents:documents.length});
+    } catch(e) {
+      for(const key of created) await env.FILES.delete(key).catch(()=>{});
+      throw e;
+    }
+  }
   const violationFileMatch=path.match(/^\/api\/violation-photos\/(\d+)\/file$/);
   if(violationFileMatch && method==="GET") {
     if(!["admin","responsible"].includes(user.role)) return json({error:"Недостаточно прав"},403);
