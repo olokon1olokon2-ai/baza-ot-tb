@@ -35,10 +35,20 @@ async function currentUser(request, env) {
   const token = cookie(request);
   if (!token) return null;
   const tokenHash = await digest(token);
-  const row = await env.DB.prepare(`SELECT u.id,u.username,u.full_name,CASE WHEN u.is_responsible=1 THEN 'responsible' ELSE u.role END AS role,u.organization_id
+  const sqlWithResponsible = `SELECT u.id,u.username,u.full_name,CASE WHEN u.is_responsible=1 THEN 'responsible' ELSE u.role END AS role,u.organization_id
     FROM sessions s JOIN users u ON u.id=s.user_id
-    WHERE s.token_hash=? AND s.expires_at>? AND u.active=1`).bind(tokenHash,new Date().toISOString()).first();
-  return row || null;
+    WHERE s.token_hash=? AND s.expires_at>? AND u.active=1`;
+  try {
+    const row = await env.DB.prepare(sqlWithResponsible).bind(tokenHash,new Date().toISOString()).first();
+    return row || null;
+  } catch (error) {
+    // Старые D1-базы могли ещё не получить миграцию 0007.
+    if (!String(error?.message || error).includes("is_responsible")) throw error;
+    const row = await env.DB.prepare(`SELECT u.id,u.username,u.full_name,u.role,u.organization_id
+      FROM sessions s JOIN users u ON u.id=s.user_id
+      WHERE s.token_hash=? AND s.expires_at>? AND u.active=1`).bind(tokenHash,new Date().toISOString()).first();
+    return row || null;
+  }
 }
 const requireUser = async (req,env) => {
   const user = await currentUser(req,env);
@@ -89,7 +99,14 @@ async function api(request, env) {
 
   if (path === "/api/login" && method==="POST") {
     const body=await request.json();
-    const user=await env.DB.prepare("SELECT *,CASE WHEN is_responsible=1 THEN 'responsible' ELSE role END AS effective_role FROM users WHERE username=? AND active=1").bind(body.username||"").first();
+    let user;
+    try {
+      user=await env.DB.prepare("SELECT *,CASE WHEN is_responsible=1 THEN 'responsible' ELSE role END AS effective_role FROM users WHERE username=? AND active=1").bind(String(body.username||"").trim()).first();
+    } catch (error) {
+      // Совместимость с базой до применения миграции 0007_responsible_role.sql.
+      if (!String(error?.message || error).includes("is_responsible")) throw error;
+      user=await env.DB.prepare("SELECT *,role AS effective_role FROM users WHERE username=? AND active=1").bind(String(body.username||"").trim()).first();
+    }
     if (!user || !(await verifyPassword(body.password||"",user.password_hash))) return json({error:"Неверный логин или пароль"},401);
     const token=await makeSession(user,env);
     return json({ok:true,user:{id:user.id,fullName:user.full_name,role:user.effective_role}},200,{
