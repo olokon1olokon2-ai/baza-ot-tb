@@ -263,7 +263,7 @@ async function api(request, env) {
     const slingers=url.searchParams.get("slingers")==="1";
     const query=String(url.searchParams.get("q")||"").normalize("NFKC").toLocaleLowerCase("ru")
       .replace(/ё/g,"е").replace(/[\s\p{P}\p{S}_]+/gu,"");
-    const limit=Math.min(500,Math.max(1,Number(url.searchParams.get("limit"))||500));
+    const limit=Math.min(1000,Math.max(1,Number(url.searchParams.get("limit"))||1000));
     const offset=Math.max(0,Number(url.searchParams.get("offset"))||0);
     const state=await env.DB.prepare("SELECT active_batch_id FROM employee_import_state WHERE id=1").first();
     if(!state?.active_batch_id) return json({employees:[],total:0,limit,offset});
