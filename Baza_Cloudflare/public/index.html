@@ -296,38 +296,23 @@ function normalizeEmployeeSearch(value){
   .replace(/ё/g,'е')
   .replace(/[\s\p{P}\p{S}_]+/gu,'');
 }
-async function fetchAllEmployeePages(slingers){
- const limit=1000,first=await api('/employees?slingers='+(slingers?'1':'0')+'&limit='+limit+'&offset=0');
- const employees=[...(first.employees||[])],total=Number(first.total||0);
- const offsets=[];for(let offset=limit;offset<total;offset+=limit)offsets.push(offset);
- const pages=await Promise.all(offsets.map(offset=>api('/employees?slingers='+(slingers?'1':'0')+'&limit='+limit+'&offset='+offset)));
- for(const page of pages)employees.push(...(page.employees||[]));
- return employees;
+async function fetchEmployeeList(slingers,query=''){
+ const params=new URLSearchParams({slingers:slingers?'1':'0',limit:'1000',offset:'0'});
+ if(query)params.set('q',query);
+ return api('/employees?'+params.toString());
 }
 async function loadEmployees(){
  const q=$('#employeeSearch').value.trim();
  const normalizedQuery=normalizeEmployeeSearch(q);
  try{
-  let employees=[];
-  if(normalizedQuery){
-   // Загружаем ВСЕ страницы обеих частей базы, затем ищем без учёта регистра,
-   // пробелов, знаков препинания и различия Ё/Е.
-   const [regular,sl]=await Promise.all([fetchAllEmployeePages(false),fetchAllEmployeePages(true)]);
-   const unique=new Map([...regular,...sl].map(e=>[String(e.id),e]));
-   employees=[...unique.values()].filter(e=>{
-    // Ищем только по ФИО. Должность и организация не создают совпадений.
-    const searchable=normalizeEmployeeSearch(e.employee_name);
-    return searchable.includes(normalizedQuery);
-   });
-  }else{
-   employees=await fetchAllEmployeePages(employeeFilter==='slingers');
-  }
+  const result=await fetchEmployeeList(employeeFilter==='slingers',normalizedQuery);
+  let employees=result.employees||[];
   const today=localDate();
   const overdueSlingers=employees.filter(e=>{const d=String(e.slinger_expiry_date||'').slice(0,10);return !!d&&d<today});
   $('#overdueSlingersCount').textContent=overdueSlingers.length;
   $('#slingerExpiryFilters').classList.toggle('hidden',employeeFilter!=='slingers'||!!q);
   if(employeeFilter==='slingers'&&!q&&slingerExpiryFilter==='overdue')employees=overdueSlingers;
-  $('#employeeCount').textContent='Найдено работников: '+employees.length+(q?' · общий поиск: все работники и стропальщики':'');
+  $('#employeeCount').textContent='Найдено работников: '+employees.length+(q?' · общий поиск: все работники и стропальщики':(result.hasMore?' · показаны первые 1000, уточните поиск по ФИО':''));
   const orderedEmployees=[...employees].sort((a,b)=>{
    const rank=e=>{const date=String(e.slinger_expiry_date||'').slice(0,10);if(!date)return 3;if(date<today)return 0;const days=Math.ceil((new Date(date+'T00:00:00')-new Date(today+'T00:00:00'))/86400000);return days<=30?1:2};
    return rank(a)-rank(b)||String(a.employee_name||'').localeCompare(String(b.employee_name||''),'ru');
