@@ -272,7 +272,7 @@ async function api(request, env) {
     // SQLite LOWER() не переводит кириллицу в нижний регистр. Нормализуем
     // заглавные русские буквы прямо в SQL и не загружаем весь список в Worker.
     const upper="АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ";
-    const lower="абвгдееёжзийклмнопрстуфхцчшщъыьэюя";
+    const lower="абвгдеёжзийклмнопрстуфхцчшщъыьэюя";
     let nameExpr="LOWER(COALESCE(e.employee_name,''))";
     for(let i=0;i<upper.length;i++) nameExpr="REPLACE("+nameExpr+",'"+upper[i]+"','"+lower[i]+"')";
     for(const ch of [" ","-",".",",","'","\\t"]) nameExpr="REPLACE("+nameExpr+",'"+ch+"','')";
