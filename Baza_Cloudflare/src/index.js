@@ -268,7 +268,7 @@ async function api(request, env) {
     const state=await env.DB.prepare("SELECT active_batch_id FROM employee_import_state WHERE id=1").first();
     if(!state?.active_batch_id) return json({employees:[],total:0,limit,offset});
     const slingerPosition="LOWER(TRIM(COALESCE(e.position,''))) LIKE '%стропальщик%'";
-    const condition=slingers?" AND "+slingerPosition:" AND NOT ("+slingerPosition+")";
+    const condition=query?"":(slingers?" AND "+slingerPosition:" AND NOT ("+slingerPosition+")");
     // SQLite LOWER() не переводит кириллицу в нижний регистр. Нормализуем
     // заглавные русские буквы прямо в SQL и не загружаем весь список в Worker.
     const upper="АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ";
