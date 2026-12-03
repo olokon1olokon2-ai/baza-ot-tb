@@ -261,16 +261,20 @@ async function api(request, env) {
 
   if(path==="/api/employees" && method==="GET") {
     const slingers=url.searchParams.get("slingers")==="1";
+    const query=String(url.searchParams.get("q")||"").normalize("NFKC").toLocaleLowerCase("ru")
+      .replace(/ё/g,"е").replace(/[\\s\\p{P}\\p{S}_]+/gu,"");
     const limit=Math.min(1000,Math.max(1,Number(url.searchParams.get("limit"))||1000));
     const offset=Math.max(0,Number(url.searchParams.get("offset"))||0);
     const state=await env.DB.prepare("SELECT active_batch_id FROM employee_import_state WHERE id=1").first();
     if(!state?.active_batch_id) return json({employees:[],total:0,limit,offset});
     const slingerPosition="LOWER(TRIM(COALESCE(e.position,''))) LIKE '%стропальщик%'";
-    const condition=slingers?" AND "+slingerPosition:" AND NOT ("+slingerPosition+")";
-    const count=await env.DB.prepare("SELECT COUNT(*) AS total FROM employees e WHERE e.batch_id=?"+condition).bind(state.active_batch_id).first();
-    const rows=await env.DB.prepare("SELECT e.id,e.employee_name,e.position,e.employer,e.instruction_date,e.form_o86_value,e.form_086_value,e.has_medical_certificate,e.slinger_certificate,e.slinger_expiry_date FROM employees e WHERE e.batch_id=?"+condition+" ORDER BY e.employee_name,e.id LIMIT ? OFFSET ?")
-      .bind(state.active_batch_id,limit,offset).all();
-    return json({employees:rows.results,total:Number(count?.total||0),limit,offset});
+    const condition=query ? "" : (slingers?" AND "+slingerPosition:" AND NOT ("+slingerPosition+")");
+    const nameExpr="LOWER(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(e.employee_name,''),'ё','е'),'Ё','е'),' ',''),'-',''),'.',''),',',''),char(39),''),'\\t',''))";
+    const searchCondition=query ? " AND "+nameExpr+" LIKE ?" : "";
+    const sql="SELECT e.id,e.employee_name,e.position,e.employer,e.instruction_date,e.form_o86_value,e.form_086_value,e.has_medical_certificate,e.slinger_certificate,e.slinger_expiry_date FROM employees e WHERE e.batch_id=?"+condition+searchCondition+" ORDER BY e.employee_name,e.id LIMIT ? OFFSET ?";
+    const params=query?[state.active_batch_id,"%"+query+"%",limit,offset]:[state.active_batch_id,limit,offset];
+    const rows=await env.DB.prepare(sql).bind(...params).all();
+    return json({employees:rows.results,total:rows.results.length,limit,offset,hasMore:rows.results.length===limit});
   }
   if(path==="/api/employees/import" && method==="POST") {
     if(!adminOnly(user)) return json({error:"Только администратор может загружать базу работников"},403);
