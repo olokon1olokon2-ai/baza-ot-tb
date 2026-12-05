@@ -263,7 +263,7 @@ function searchNorm(s){return String(s??'').normalize('NFKC').toLocaleLowerCase(
 function matchesSearch(query,...values){return !query||values.some(v=>searchNorm(v).includes(query))}
 function showLogin(){$('#login').classList.remove('hidden');$('#setup').classList.add('hidden')}
 function showSetup(){$('#login').classList.add('hidden');$('#setup').classList.remove('hidden')}
-function tab(name){['tasks','checklist','docs','photouploads','photoreports','certificates','admin'].forEach(x=>$('#'+x).classList.toggle('hidden',x!==name));if(name==='tasks')loadTasks();if(name==='certificates')loadCertificates();if(name==='photoreports')loadPhotoReports()}
+function tab(name){['tasks','checklist','docs','photouploads','photoreports','certificates','admin'].forEach(x=>$('#'+x).classList.toggle('hidden',x!==name));if(name==='tasks')loadTasks();if(name==='checklist')loadChecklist();if(name==='docs')loadDocs();if(name==='admin')loadAdmin();if(name==='certificates')loadCertificates();if(name==='photoreports')loadPhotoReports()}
 function showApp(){
  $('#login').classList.add('hidden');$('#setup').classList.add('hidden');$('#app').classList.remove('hidden');
  const roleNames={admin:'Администратор',responsible:'Ответственный сотрудник',engineer:'Инженер ОТ и ТБ'};
@@ -275,7 +275,7 @@ function showApp(){
  $('#docsTab').classList.toggle('hidden',isResponsible);
  $('#certificatesTab').classList.toggle('hidden',isResponsible);
  $('#taskForm').classList.toggle('hidden',isResponsible);
- tab('tasks');loadAll();
+ tab('tasks');
 }
 function today(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
 function isLate(t){return !!t.due_date&&t.due_date<today()&&t.status!=='Выполнено'}
@@ -377,9 +377,9 @@ function renderTaskList(){
    ${t.review_comment?`<p><b>Комментарий проверяющего:</b> ${esc(t.review_comment)}</p>`:''}
    ${t.reviewer_name?`<p class="muted">Проверил: ${esc(t.reviewer_name)} · ${esc(fmtDate(t.reviewed_at))}</p>`:''}
 
-   <div class="item">
-    <b>Фотографии до и после</b>
-    <div id="photos${t.id}" class="muted">Загрузка фотографий…</div>
+   <details class="item" ontoggle="if(this.open)loadPhotos(${t.id})">
+    <summary>Фотографии до и после</summary>
+    <div id="photos${t.id}" class="muted">Откройте раздел для загрузки фотографий</div>
     ${worker&&t.status!=='Выполнено'?`
      <label>Фото до устранения</label>
      <input type="file" accept="image/*" id="before${t.id}">
@@ -389,9 +389,9 @@ function renderTaskList(){
      <button class="secondary" onclick="uploadPhoto(${t.id},'after')">Загрузить фото после</button>`:''}
    </div>
 
-   <div class="item">
-    <b>Видеоотчёт</b>
-    <div id="videos${t.id}" class="muted">Загрузка видео…</div>
+   <details class="item" ontoggle="if(this.open)loadVideos(${t.id})">
+    <summary>Видеоотчёт</summary>
+    <div id="videos${t.id}" class="muted">Откройте раздел для загрузки видео</div>
     ${videoWorker&&t.status!=='Выполнено'?`
      <label>Добавить видео (до 50 МБ)</label>
      <input type="file" accept="video/*" id="video${t.id}">
@@ -408,10 +408,10 @@ function renderTaskList(){
      <button onclick="reviewTask(${t.id},'approve')">Принять</button>
      <button class="danger" onclick="reviewTask(${t.id},'return')">Вернуть на доработку</button>
     </div>`:''}
-   <details><summary>История задания</summary><div id="history${t.id}">Загрузка истории…</div></details>
+   <details ontoggle="if(this.open)loadHistory(${t.id})"><summary>История задания</summary><div id="history${t.id}">Откройте раздел для загрузки истории</div></details>
   </article>`;
  }).join('')||'<p class="muted">Заданий в этой категории нет.</p>';
- list.forEach(t=>{loadPhotos(t.id);loadVideos(t.id);loadHistory(t.id)});
+ // Медиа и история запрашиваются только при открытии соответствующих блоков.
 }
 
 async function loadTasks(){
@@ -607,7 +607,7 @@ async function loadAdmin(){
  }catch(e){$('#accessAudit').innerHTML='<p class="error">Не удалось загрузить историю: '+esc(e.message)+'</p>';console.error(e)}
 }
 
-async function loadAll(){await Promise.all([loadTasks(),loadChecklist(),loadDocs(),loadAdmin()])}
+// Разделы загружаются только при открытии пользователем.
 
 async function init(){
  try{const d=await api('/me');me=d.user;showApp()}
