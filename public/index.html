@@ -377,7 +377,7 @@ function renderTaskList(){
    ${t.review_comment?`<p><b>Комментарий проверяющего:</b> ${esc(t.review_comment)}</p>`:''}
    ${t.reviewer_name?`<p class="muted">Проверил: ${esc(t.reviewer_name)} · ${esc(fmtDate(t.reviewed_at))}</p>`:''}
 
-   <details class="item" ontoggle="if(this.open)loadPhotos(${t.id})">
+   <details class="item" ontoggle="if(this.open&&!this.dataset.loaded){this.dataset.loaded='1';loadPhotos(${t.id})}">
     <summary>Фотографии до и после</summary>
     <div id="photos${t.id}" class="muted">Откройте раздел для загрузки фотографий</div>
     ${worker&&t.status!=='Выполнено'?`
@@ -387,16 +387,16 @@ function renderTaskList(){
      <label>Фото после устранения</label>
      <input type="file" accept="image/*" id="after${t.id}">
      <button class="secondary" onclick="uploadPhoto(${t.id},'after')">Загрузить фото после</button>`:''}
-   </div>
+   </details>
 
-   <details class="item" ontoggle="if(this.open)loadVideos(${t.id})">
+   <details class="item" ontoggle="if(this.open&&!this.dataset.loaded){this.dataset.loaded='1';loadVideos(${t.id})}">
     <summary>Видеоотчёт</summary>
     <div id="videos${t.id}" class="muted">Откройте раздел для загрузки видео</div>
     ${videoWorker&&t.status!=='Выполнено'?`
      <label>Добавить видео (до 50 МБ)</label>
      <input type="file" accept="video/*" id="video${t.id}">
      <button class="secondary" onclick="uploadVideo(${t.id})">Загрузить видеоотчёт</button>`:''}
-   </div>
+   </details>
 
    ${worker&&t.status==='Новая'?`<button onclick="taskAction(${t.id},'start')">Начать работу</button>`:''}
    ${worker&&t.status==='В работе'?`
