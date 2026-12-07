@@ -278,7 +278,7 @@ async function api(request, env) {
     let employees=rows.results||[];
     if(query) {
       const normalizeName=value=>String(value??"").normalize("NFKC").toLocaleLowerCase("ru")
-        .replace(/ё/g,"е").replace(/[\\s\\p{P}\\p{S}_]+/gu,"");
+        .replace(/ё/g,"е").replace(/[\s\p{P}\p{S}_]+/gu,"");
       employees=employees.filter(employee=>normalizeName(employee.employee_name).includes(query));
       const total=employees.length;
       employees=employees.slice(offset,offset+limit);
