@@ -268,19 +268,23 @@ async function api(request, env) {
     const state=await env.DB.prepare("SELECT active_batch_id FROM employee_import_state WHERE id=1").first();
     if(!state?.active_batch_id) return json({employees:[],total:0,limit,offset});
     const slingerPosition="LOWER(TRIM(COALESCE(e.position,''))) LIKE '%стропальщик%'";
+    // Общий поиск должен охватывать обе вкладки. Не строим десятки вложенных
+    // REPLACE() в SQL: на некоторых D1/SQLite это приводит к ошибке парсера.
+    // Для обычного списка фильтруем и ограничиваем результат прямо в D1.
     const condition=query?"":(slingers?" AND "+slingerPosition:" AND NOT ("+slingerPosition+")");
-    // SQLite LOWER() не переводит кириллицу в нижний регистр. Нормализуем
-    // заглавные русские буквы прямо в SQL и не загружаем весь список в Worker.
-    const upper="АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ";
-    const lower="абвгдеежзийклмнопрстуфхцчшщъыьэюя";
-    let nameExpr="LOWER(COALESCE(e.employee_name,''))";
-    for(let i=0;i<upper.length;i++) nameExpr="REPLACE("+nameExpr+",'"+upper[i]+"','"+lower[i]+"')";
-    for(const ch of [" ","-",".",",","'","\\t"]) nameExpr="REPLACE("+nameExpr+",'"+ch+"','')";
-    const searchCondition=query?" AND "+nameExpr+" LIKE ?":"";
-    const sql="SELECT e.id,e.employee_name,e.position,e.employer,e.instruction_date,e.form_o86_value,e.form_086_value,e.has_medical_certificate,e.slinger_certificate,e.slinger_expiry_date FROM employees e WHERE e.batch_id=?"+condition+searchCondition+" ORDER BY e.employee_name,e.id LIMIT ? OFFSET ?";
-    const params=query?[state.active_batch_id,"%"+query+"%",limit,offset]:[state.active_batch_id,limit,offset];
+    const sql="SELECT e.id,e.employee_name,e.position,e.employer,e.instruction_date,e.form_o86_value,e.form_086_value,e.has_medical_certificate,e.slinger_certificate,e.slinger_expiry_date FROM employees e WHERE e.batch_id=?"+condition+" ORDER BY e.employee_name,e.id"+(query?"":" LIMIT ? OFFSET ?");
+    const params=query?[state.active_batch_id]:[state.active_batch_id,limit,offset];
     const rows=await env.DB.prepare(sql).bind(...params).all();
-    return json({employees:rows.results||[],total:(rows.results||[]).length,limit,offset,hasMore:(rows.results||[]).length===limit});
+    let employees=rows.results||[];
+    if(query) {
+      const normalizeName=value=>String(value??"").normalize("NFKC").toLocaleLowerCase("ru")
+        .replace(/ё/g,"е").replace(/[\\s\\p{P}\\p{S}_]+/gu,"");
+      employees=employees.filter(employee=>normalizeName(employee.employee_name).includes(query));
+      const total=employees.length;
+      employees=employees.slice(offset,offset+limit);
+      return json({employees,total,limit,offset,hasMore:offset+employees.length<total});
+    }
+    return json({employees,total:employees.length,limit,offset,hasMore:employees.length===limit});
   }
   if(path==="/api/employees/import" && method==="POST") {
     if(!adminOnly(user)) return json({error:"Только администратор может загружать базу работников"},403);
